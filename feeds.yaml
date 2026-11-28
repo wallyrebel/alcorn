@@ -1,5 +1,11 @@
 # Verified source identity; categories and tags are selected per article.
 feeds:
+- name: Alcorn County verified public records
+  url: https://raw.githubusercontent.com/wallyrebel/MississippiNewsGroup/main/data/public-records/alcorn.xml
+  source_name: Mississippi News Group public records desk
+  source_url: https://msnewsgroup.com
+  max_per_run: 4
+  primary_source: true
 - name: Magnolia Regional Health Center newsroom
   url: https://www.mrhc.org/wp-json/wp/v2/posts?categories=1&per_page=20&_fields=id,date_gmt,status,link,title,content,categories
   source_name: Magnolia Regional Health Center
