@@ -2,8 +2,8 @@
 feeds:
 - name: Alcorn County verified public records
   url: https://raw.githubusercontent.com/wallyrebel/MississippiNewsGroup/main/data/public-records/alcorn.xml
-  source_name: Mississippi News Group public records desk
-  source_url: https://msnewsgroup.com
+  source_name: Alcorn County local public records
+  source_url: https://alcornnewsms.com/
   max_per_run: 4
   primary_source: true
 - name: Magnolia Regional Health Center newsroom
