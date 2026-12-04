@@ -40,6 +40,7 @@ from rss_to_wp.editorial import (
 )
 from rss_to_wp.images.downloader import publication_size
 from rss_to_wp.images.pexels import stock_topic_blocked
+from rss_to_wp.model_budget import ModelBudgetExceededError
 from rss_to_wp.utils import get_logger
 
 logger = get_logger("rewriter.openai")
@@ -392,16 +393,22 @@ class OpenAIRewriter:
     def __init__(
         self,
         api_key: str,
-        model: str = "gpt-5.4-mini",
+        model: str = "gpt-6-luna",
         max_tokens: int = 5000,
-        review_model: str = "gpt-5.4-mini",
+        review_model: str = "gpt-6-luna",
+        max_calls: int | None = None,
     ):
-        self.client = OpenAI(api_key=api_key, timeout=90, max_retries=1)
+        # Automatic client retries would bypass the scheduled request ceiling.
+        self.client = OpenAI(api_key=api_key, timeout=90, max_retries=0 if max_calls else 1)
+        self.max_calls = max_calls
+        self.calls_used = 0
         self.model = model
         self.review_model = review_model
         self.max_tokens = max_tokens
 
     def _request(self, model, prompt, content, schema, token_limit):
+        if self.max_calls is not None and self.calls_used >= self.max_calls:
+            raise ModelBudgetExceededError("OpenAI request cap reached; remaining work deferred")
         params = {
             "model": model,
             "messages": [
@@ -422,8 +429,11 @@ class OpenAIRewriter:
             # Keep the inexpensive mini models and existing hard token caps. Live
             # low-effort evaluations produced broken metadata and ignored facts.
             params["reasoning_effort"] = "medium"
+        elif model.startswith("gpt-6"):
+            params["reasoning_effort"] = "none"
         else:
             params["temperature"] = 0.1
+        self.calls_used += 1
         response = self.client.chat.completions.create(**params)
         if response.usage:
             logger.info(
@@ -952,5 +962,5 @@ class OpenAIRewriter:
             )
 
 
-def rewrite_with_openai(content, original_title, api_key, model="gpt-5.4-mini", **kwargs):
+def rewrite_with_openai(content, original_title, api_key, model="gpt-6-luna", **kwargs):
     return OpenAIRewriter(api_key, model).rewrite(content, original_title, **kwargs)

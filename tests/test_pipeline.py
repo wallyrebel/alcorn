@@ -236,6 +236,7 @@ def test_five_post_cap_stops_further_candidates(
     store.is_processed.return_value = False
     store.source_seen.return_value = False
     store.rejection_reason.return_value = None
+    store.model_retry_on_hold.return_value = False
 
     def successful(*args, budget, **kwargs):
         budget["candidates"] += 1
@@ -284,6 +285,7 @@ def test_cli_halts_only_after_repeated_required_seopress_denials(
     store.is_processed.return_value = False
     store.source_seen.return_value = False
     store.rejection_reason.return_value = None
+    store.model_retry_on_hold.return_value = False
     monkeypatch.setattr(cli, "DedupeStore", Mock(return_value=store))
     attempted_urls = []
 
@@ -306,3 +308,64 @@ def test_cli_halts_only_after_repeated_required_seopress_denials(
     assert ("blocked_reason" in report) is not expected_roundup
     store.mark_processed.assert_not_called()
     store.record_rejection.assert_not_called()
+
+
+def test_paid_source_retry_is_held_across_runs_but_changed_source_is_not(
+    tmp_path, monkeypatch, settings, feed_config, article
+):
+    entry = entry_for(article)
+    feed = SimpleNamespace(
+        entries=[entry],
+        feed={"title": "Corinth Library on Facebook", "link": feed_config.source_url},
+    )
+    monkeypatch.setattr(cli, "parse_feed", Mock(return_value=feed))
+    db = tmp_path / "test.db"
+    writer = Mock(calls_used=0)
+
+    def paid_failure(*args, **kwargs):
+        writer.calls_used += 1
+        raise RuntimeError("Temporarily not publishable")
+
+    process = Mock(side_effect=paid_failure)
+    monkeypatch.setattr(cli, "process_entry", process)
+    decisions = []
+    def run(dry=False):
+        return cli.process_feed(
+            feed_config, settings, DedupeStore(db), writer, Mock(), dry, 48, Mock(),
+            decisions=decisions,
+        )
+
+    assert run(True) == (0, 0, 1)
+    assert run() == (0, 0, 1)
+    assert run() == (0, 1, 0)
+    assert decisions[-1]["reason"] == "unchanged_source_model_retry_on_hold"
+    assert process.call_count == 2
+    entry["summary"] += "<p>The library added a second tour for families.</p>"
+    assert run() == (0, 0, 1)
+    assert process.call_count == 3
+    assert DedupeStore(db).get_processed_count() == 0
+
+
+def test_model_budget_defers_instead_of_rejecting_source(
+    tmp_path, monkeypatch, settings, feed_config, article
+):
+    from rss_to_wp.model_budget import ModelBudgetExceededError
+
+    feed = SimpleNamespace(
+        entries=[entry_for(article)],
+        feed={"title": "Corinth Library on Facebook", "link": feed_config.source_url},
+    )
+    monkeypatch.setattr(cli, "parse_feed", Mock(return_value=feed))
+    process = Mock(side_effect=ModelBudgetExceededError("request cap"))
+    monkeypatch.setattr(cli, "process_entry", process)
+    store = DedupeStore(tmp_path / "test.db")
+    for _ in range(2):
+        budget, decisions = {"candidates": 0, "posts": 0}, []
+        assert cli.process_feed(
+            feed_config, settings, store, Mock(calls_used=12), Mock(), False, 48, Mock(),
+            budget=budget, decisions=decisions,
+        ) == (0, 1, 0)
+        assert budget["model_limit"]
+        assert decisions[-1]["reason"] == "model_call_budget_reached"
+    assert process.call_count == 2
+    assert store.get_processed_count() == 0

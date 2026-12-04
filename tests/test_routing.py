@@ -198,6 +198,7 @@ def test_drafts_do_not_consume_publication_quota(monkeypatch, settings, feed_con
     store = Mock()
     store.is_processed.return_value = store.source_seen.return_value = False
     store.rejection_reason.return_value = None
+    store.model_retry_on_hold.return_value = False
 
     def result(*args, budget, **kwargs):
         budget["candidates"] += 1

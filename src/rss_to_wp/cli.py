@@ -45,6 +45,7 @@ from rss_to_wp.images.downloader import source_featured_size
 from rss_to_wp.images.pexels import PexelsClient, stock_credit
 from rss_to_wp.images.rss_extractor import find_rss_images
 from rss_to_wp.local_categories import additional_local_categories
+from rss_to_wp.model_budget import ModelBudgetExceededError, model_call_count
 from rss_to_wp.rewriter import OpenAIRewriter
 from rss_to_wp.roundups import entry_fingerprint, load_pool, process_roundups
 from rss_to_wp.storage import DedupeStore
@@ -93,7 +94,10 @@ def run(
         logger.error("preflight_failed", error=str(exc))
         raise typer.Exit(1) from exc
     writer = OpenAIRewriter(
-        settings.openai_api_key, settings.openai_model, review_model=settings.openai_review_model
+        settings.openai_api_key,
+        settings.openai_model,
+        review_model=settings.openai_review_model,
+        max_calls=settings.max_model_calls_per_run,
     )
     store = DedupeStore()
     roundup_pool = load_pool(store, feeds, hours, dry_run=dry_run)
@@ -114,7 +118,8 @@ def run(
     try:
         for feed in feeds:
             if (
-                budget["candidates"] >= settings.max_candidates_per_run
+                budget.get("model_limit")
+                or budget["candidates"] >= settings.max_candidates_per_run
                 or budget["posts"] >= settings.max_posts_per_run
             ):
                 break
@@ -142,7 +147,7 @@ def run(
                 report["blocked_reason"] = "repeated_required_seopress_permission_denial"
                 logger.error("publisher_circuit_open", reason=report["blocked_reason"])
                 break
-        if not blocked:
+        if not blocked and not budget.get("model_limit"):
             roundup_counts = process_roundups(
                 roundup_pool,
                 feeds,
@@ -165,6 +170,9 @@ def run(
             errors=totals[2],
             budget=budget,
             roundup_waiting=len(roundup_pool),
+            model_calls=model_call_count(writer),
+            model_call_limit=settings.max_model_calls_per_run,
+            model_limit_reached=bool(budget.get("model_limit")),
         )
         path = get_data_dir() / ("dry-run-report.json" if dry_run else "run-report.json")
         path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -174,6 +182,8 @@ def run(
             processed=totals[0],
             skipped=totals[1],
             errors=totals[2],
+            model_calls=model_call_count(writer),
+            model_call_limit=settings.max_model_calls_per_run,
         )
     # Rejections are healthy. Service/publishing failures must be visible in Actions.
     if totals[2]:
@@ -231,6 +241,8 @@ def process_feed(
         source_url = get_entry_link(entry) or ""
         decision = {"feed": feed_config.name, "source_url": source_url, "source_title": title}
         fp = entry_fingerprint(entry, feed_config.source_name)
+        model_start = model_call_count(rewriter)
+        retry_key = f"entry:{POLICY_VERSION}:{settings.openai_review_model}:{source_url}:{fp}"
         try:
             key = generate_entry_key(entry, feed_config.url)
             if dedupe_store.is_processed(key) or dedupe_store.source_seen(source_url):
@@ -245,6 +257,8 @@ def process_feed(
                 and roundup_pool.get(canonical_url(source_url), {}).get("fingerprint") == fp
             ):
                 result = {"queued_roundup": True, "reason": "waiting_for_compatible_briefs"}
+            elif not dry_run and dedupe_store.model_retry_on_hold(retry_key):
+                result = {"skipped": True, "reason": "unchanged_source_model_retry_on_hold"}
             else:
                 before = budget["candidates"]
                 result = process_entry(
@@ -271,6 +285,11 @@ def process_feed(
                 skipped += 1
                 if not dry_run and result.get("cache_rejection"):
                     dedupe_store.record_rejection(fp, result["reason"])
+                elif (
+                    not dry_run and result.get("skipped")
+                    and model_call_count(rewriter) > model_start
+                ):
+                    dedupe_store.hold_model_retry(retry_key)
             else:
                 processed += 1
                 outcome = result.get("intended_status") if dry_run else result.get("status")
@@ -287,7 +306,14 @@ def process_feed(
                         result.get("id"),
                         result.get("link"),
                     )
+        except ModelBudgetExceededError:
+            budget["model_limit"] = True
+            decisions.append({**decision, "skipped": True, "reason": "model_call_budget_reached"})
+            skipped += 1
+            break
         except Exception as exc:
+            if not dry_run and model_call_count(rewriter) > model_start:
+                dedupe_store.hold_model_retry(retry_key)
             if isinstance(exc, SEOPressPermissionError):
                 # Leave the source and any staging draft resumable. Only stop
                 # this run after two denials; the next scheduled run can recover.
