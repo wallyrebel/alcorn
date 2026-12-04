@@ -65,6 +65,11 @@ class DedupeStore:
                     source_url TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at TEXT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS model_retry_holds (
+                    retry_key TEXT PRIMARY KEY, expires_at TEXT NOT NULL
+                )
+            """)
             conn.commit()
 
         logger.debug("database_initialized", path=str(self.db_path))
@@ -159,6 +164,24 @@ class DedupeStore:
             conn.execute(
                 "INSERT OR REPLACE INTO editorial_decisions VALUES (?, ?, ?)",
                 (fingerprint, reason, datetime.now(timezone.utc).isoformat()),
+            )
+            conn.commit()
+
+    def model_retry_on_hold(self, retry_key: str) -> bool:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            return conn.execute(
+                "SELECT 1 FROM model_retry_holds WHERE retry_key=? AND expires_at>?",
+                (retry_key, now),
+            ).fetchone() is not None
+
+    def hold_model_retry(self, retry_key: str) -> None:
+        now = datetime.now(timezone.utc)
+        with self._get_connection() as conn:
+            conn.execute("DELETE FROM model_retry_holds WHERE expires_at<=?", (now.isoformat(),))
+            conn.execute(
+                "INSERT OR REPLACE INTO model_retry_holds VALUES (?, ?)",
+                (retry_key, (now + timedelta(hours=3)).isoformat()),
             )
             conn.commit()
 

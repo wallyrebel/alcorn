@@ -29,6 +29,7 @@ from rss_to_wp.images import download_image
 from rss_to_wp.images.downloader import source_featured_size
 from rss_to_wp.images.pexels import PexelsClient, stock_credit
 from rss_to_wp.images.rss_extractor import find_rss_images
+from rss_to_wp.model_budget import ModelBudgetExceededError, model_call_count
 
 
 class RoundupCandidate(StrictModel):
@@ -186,6 +187,8 @@ def process_roundups(pool, feeds, settings, store, writer, wp, dry_run, hours, b
     if budget["posts"] >= settings.max_posts_per_run or not pool:
         return 0, 0, 0
     decision = {"kind": "roundup", "source_urls": []}
+    attempt = None
+    model_start = model_call_count(writer)
     try:
         eligible = []
         items = list(pool.items())
@@ -224,6 +227,9 @@ def process_roundups(pool, feeds, settings, store, writer, wp, dry_run, hours, b
         )
         if store.rejection_reason(attempt):
             decision.update(reason="unchanged_roundup_pool_cooling_down")
+            return 0, 0, 0
+        if not dry_run and store.model_retry_on_hold(attempt):
+            decision.update(reason="unchanged_roundup_model_retry_on_hold")
             return 0, 0, 0
         candidates = [{**s, "source_id": i} for i, s in enumerate(eligible, 1)]
         plan = writer.plan_roundup(
@@ -282,6 +288,8 @@ def process_roundups(pool, feeds, settings, store, writer, wp, dry_run, hours, b
         )
         decision.update(outcome)
         if outcome.get("duplicate") or outcome.get("skipped"):
+            if outcome.get("skipped") and not dry_run and model_call_count(writer) > model_start:
+                store.hold_model_retry(attempt)
             return 0, 1, 0
         status = outcome.get("intended_status") if dry_run else outcome["status"]
         budget["drafts" if status == "draft" else "posts"] = (
@@ -301,7 +309,13 @@ def process_roundups(pool, feeds, settings, store, writer, wp, dry_run, hours, b
                 store.remove_roundup(source["source_url"])
             pool.pop(source["source_url"], None)
         return 1, 0, 0
+    except ModelBudgetExceededError:
+        budget["model_limit"] = True
+        decision["reason"] = "model_call_budget_reached"
+        return 0, 0, 0
     except Exception as exc:
+        if not dry_run and attempt and model_call_count(writer) > model_start:
+            store.hold_model_retry(attempt)
         decision["error"] = str(exc)
         return 0, 0, 1
     finally:

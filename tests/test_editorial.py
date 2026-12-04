@@ -52,7 +52,8 @@ def test_complete_article_requires_separate_visual_review(article, review, conte
     assert len(calls) == 2
     assert "image_url" in calls[1].kwargs["messages"][1]["content"][1]
     assert "temperature" not in calls[0].kwargs
-    assert calls[0].kwargs["reasoning_effort"] == "medium"
+    assert calls[0].kwargs["reasoning_effort"] == "none"
+    assert {call.kwargs["model"] for call in calls} == {"gpt-6-luna"}
     assert calls[0].kwargs["max_completion_tokens"] == 5000
     assert calls[0].kwargs["response_format"]["json_schema"]["strict"] is True
 
@@ -148,3 +149,20 @@ def test_future_dates_rejected_and_feed_utc_preserved():
 def test_schema_rejects_string_boolean(article):
     with pytest.raises(ValueError):
         Article(**(article | {"publish": "true"}))
+
+
+def test_request_cap_counts_attempts_without_sdk_retry(monkeypatch):
+    from rss_to_wp.editorial import Review
+    from rss_to_wp.model_budget import ModelBudgetExceededError
+
+    client = Mock()
+    constructor = Mock(return_value=client)
+    monkeypatch.setattr("rss_to_wp.rewriter.openai_client.OpenAI", constructor)
+    client.chat.completions.create.side_effect = TimeoutError
+    editor = OpenAIRewriter("unused", max_calls=1)
+    with pytest.raises(TimeoutError):
+        editor._request(editor.model, "system", "source", Review, 800)
+    with pytest.raises(ModelBudgetExceededError):
+        editor._request(editor.review_model, "review", "source", Review, 800)
+    assert editor.calls_used == client.chat.completions.create.call_count == 1
+    assert constructor.call_args.kwargs["max_retries"] == 0

@@ -50,9 +50,10 @@ jobs:
       - name: Evaluate and publish qualifying articles
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          # Variables override defaults; legacy nano model secrets are not used.
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-5.4-mini' }}
-          OPENAI_REVIEW_MODEL: ${{ vars.OPENAI_REVIEW_MODEL || 'gpt-5.4-mini' }}
+          # Pin the approved low-cost model for the automatic publisher.
+          OPENAI_MODEL: gpt-6-luna
+          OPENAI_REVIEW_MODEL: gpt-6-luna
+          MAX_MODEL_CALLS_PER_RUN: '12'
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           MAX_CANDIDATES_PER_RUN: '6'
           MAX_POSTS_PER_RUN: '5'
