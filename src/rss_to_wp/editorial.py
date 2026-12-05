@@ -230,8 +230,8 @@ class Review(StrictModel):
     not_duplicate: bool
     image_relevant: bool
     image_kind: Literal["source_photo", "official_graphic", "pexels_stock"]
-    image_alt: str
-    image_caption: str
+    image_alt: str = Field(max_length=180)
+    image_caption: str = Field(max_length=300)
     quality_score: int
     issues: list[str]
 

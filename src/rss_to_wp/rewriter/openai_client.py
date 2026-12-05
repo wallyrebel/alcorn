@@ -127,8 +127,8 @@ For all images reject logos, avatars, unrelated generic stock, unrelated people,
 social-interface screenshots, blurry pictures, unrelated places, and images implying an
 unverified identity/event. Do not identify a person from the image alone. Only clearly legible
 official-source image text may add factual evidence; stock photos never add reporting facts.
-Image alt describes what is visibly shown, not the headline.
-Image caption describes the image honestly; the publisher appends source credit separately.
+For an approved article, write 15–180 characters of alt text describing what is visible.
+Write a 10–300 character caption in one sentence. The publisher appends the source credit.
 Check creator attributions in the article, caption and alt text against the actual image.
 A newsroom masthead above a government data source does not make it a government graphic.
 Describe the information shown if authorship is uncertain.
