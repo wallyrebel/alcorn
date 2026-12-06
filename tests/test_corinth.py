@@ -1,8 +1,25 @@
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from rss_to_wp.feeds import corinth, parser
+
+
+def test_unavailable_index_uses_the_advertised_district_board(monkeypatch):
+    link = corinth.HOME + "/details-page/~board/district-news/post/notice"
+    xml = (f"<rss version='2.0'><channel><title>District News </title><item><title>Notice</title>"
+           f"<link>{link}</link><guid>42</guid><pubDate>Fri, 04 Dec 2026 12:00:00 GMT</pubDate>"
+           "<description>District announcement</description></item></channel></rss>")
+    def get(url, **kwargs):
+        if url == corinth.NEWS:
+            def forbidden():
+                raise requests.HTTPError("Index unavailable")
+            return SimpleNamespace(status_code=403, raise_for_status=forbidden)
+        assert url == corinth.DISTRICT_RSS and kwargs["allow_redirects"] is False
+        return SimpleNamespace(status_code=200, content=xml.encode(), raise_for_status=lambda: None)
+    monkeypatch.setattr(parser.requests, "get", get)
+    assert parser.parse_feed(corinth.NEWS).entries[0]["id"] == link
 
 
 def card(post_id, href):

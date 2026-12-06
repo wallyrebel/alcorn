@@ -26,7 +26,13 @@ def parse_feed(url: str) -> Optional[dict[str, Any]]:
 
     try:
         response = requests.get(url, timeout=(10, 30), headers={"User-Agent": "AlcornNewsRSS/2.0"})
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.HTTPError:
+            if url == corinth.NEWS and response.status_code in (403, 502, 503, 504):
+                logger.warning("district_index_unavailable", status=response.status_code)
+                return corinth.district_subscription()
+            raise
         if url == magnolia.NEWS:
             if response.history or response.status_code != 200:
                 raise ValueError("Magnolia Regional news archive moved")

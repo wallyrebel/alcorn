@@ -11,8 +11,26 @@ from rss_to_wp.utils import get_logger
 
 HOME = "https://www.corinth.k12.ms.us"
 NEWS = HOME + "/connect/news"
+DISTRICT_RSS = HOME + "/fs/post-manager/boards/4/posts/feed"
 HEADERS = {"User-Agent": "AlcornNewsRSS/2.0"}
 logger = get_logger("feeds.corinth")
+
+
+def district_subscription():
+    """Read the district-wide board when the broader campus index is unavailable."""
+    response = requests.get(DISTRICT_RSS, headers=HEADERS, timeout=(5, 15), allow_redirects=False)
+    response.raise_for_status()
+    feed = feedparser.parse(response.content)
+    if response.status_code != 200 or feed.bozo or feed.feed.get("title", "").strip() != "District News":
+        raise ValueError("District News subscription unavailable")
+    for entry in feed.entries:
+        link = entry.get("link", "")
+        if not link.startswith(HOME + "/details-page/~board/district-news/post/") or not parse_entry_date(entry):
+            raise ValueError("Unexpected release or date in District News subscription")
+        # The campus index uses the original release URL as the deduplication key.
+        entry["id"] = link
+    logger.warning("district_subscription_used", coverage="district board only", entries=len(feed.entries))
+    return feed
 
 
 def _release(href, post_id):
