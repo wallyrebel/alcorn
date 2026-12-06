@@ -21,7 +21,11 @@ def district_subscription():
     response = requests.get(DISTRICT_RSS, headers=HEADERS, timeout=(5, 15), allow_redirects=False)
     response.raise_for_status()
     feed = feedparser.parse(response.content)
-    if response.status_code != 200 or feed.bozo or feed.feed.get("title", "").strip() != "District News":
+    if (response.status_code != 200 or feed.bozo
+            or feed.feed.get("title", "").strip() != "District News"
+            or feed.feed.get("link", "").rstrip("/") != HOME
+            or not any(link.get("rel") == "self" and link.get("href") == DISTRICT_RSS
+                       for link in feed.feed.get("links", []))):
         raise ValueError("District News subscription unavailable")
     for entry in feed.entries:
         link = entry.get("link", "")
@@ -30,7 +34,7 @@ def district_subscription():
         # The campus index uses the original release URL as the deduplication key.
         entry["id"] = link
     logger.warning("district_subscription_used", coverage="district board only", entries=len(feed.entries))
-    return feed
+    return feedparser.FeedParserDict(feed={"title": "Corinth School District", "link": HOME}, entries=feed.entries)
 
 
 def _release(href, post_id):

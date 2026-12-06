@@ -8,7 +8,9 @@ from rss_to_wp.feeds import corinth, parser
 
 def test_unavailable_index_uses_the_advertised_district_board(monkeypatch):
     link = corinth.HOME + "/details-page/~board/district-news/post/notice"
-    xml = (f"<rss version='2.0'><channel><title>District News </title><item><title>Notice</title>"
+    xml = ("<rss version='2.0' xmlns:atom='http://www.w3.org/2005/Atom'><channel><title>District News </title>"
+           f"<link>{corinth.HOME}</link><atom:link rel='self' href='{corinth.DISTRICT_RSS}'/>"
+           "<item><title>Notice</title>"
            f"<link>{link}</link><guid>42</guid><pubDate>Fri, 04 Dec 2026 12:00:00 GMT</pubDate>"
            "<description>District announcement</description></item></channel></rss>")
     def get(url, **kwargs):
@@ -19,7 +21,11 @@ def test_unavailable_index_uses_the_advertised_district_board(monkeypatch):
         assert url == corinth.DISTRICT_RSS and kwargs["allow_redirects"] is False
         return SimpleNamespace(status_code=200, content=xml.encode(), raise_for_status=lambda: None)
     monkeypatch.setattr(parser.requests, "get", get)
-    assert parser.parse_feed(corinth.NEWS).entries[0]["id"] == link
+    feed = parser.parse_feed(corinth.NEWS)
+    assert feed.entries[0]["id"] == link
+    assert feed.feed == {"title": "Corinth School District", "link": corinth.HOME}
+    xml = xml.replace("<title>District News ", "<title>Unrecognized Board ")
+    assert parser.parse_feed(corinth.NEWS) is None
 
 
 def card(post_id, href):
