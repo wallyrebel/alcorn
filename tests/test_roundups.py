@@ -258,6 +258,22 @@ def test_pool_expiration_policy_and_uncertainty_are_not_reused(tmp_path, article
     assert store.load_roundup_candidates() == []
 
 
+@pytest.mark.parametrize("ids", [[3, 4, 9], [1, 2, 5, 6, 8]])
+def test_planner_sends_only_available_ids_and_permitted_group_sizes(ids):
+    writer = OpenAIRewriter("unused")
+    writer.client.chat.completions.create = Mock(return_value=reply(
+        {"source_ids": [], "headline": "", "reason": "No compatible briefs"}
+    ))
+    plan = writer.plan_roundup([{"source_id": i} for i in ids], "2026-12-08T22:00:00Z")
+    assert plan.source_ids == []
+    request = writer.client.chat.completions.create.call_args.kwargs
+    choices = request["response_format"]["json_schema"]["schema"]["properties"]["source_ids"]["anyOf"]
+    empty, selected = choices
+    assert empty["maxItems"] == 0
+    assert selected["minItems"] == 3 and selected["maxItems"] == min(4, len(ids))
+    assert all(choice["items"]["enum"] == ids for choice in choices)
+
+
 @pytest.mark.parametrize("ids", [[1, 2], [1, 1, 2], [1, 2, 9]])
 def test_planner_cannot_invent_repeat_or_use_too_few_sources(ids):
     writer = OpenAIRewriter("unused")

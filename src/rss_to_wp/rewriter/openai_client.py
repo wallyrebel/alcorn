@@ -406,7 +406,7 @@ class OpenAIRewriter:
         self.review_model = review_model
         self.max_tokens = max_tokens
 
-    def _request(self, model, prompt, content, schema, token_limit):
+    def _request(self, model, prompt, content, schema, token_limit, *, response_schema=None):
         if self.max_calls is not None and self.calls_used >= self.max_calls:
             raise ModelBudgetExceededError("OpenAI request cap reached; remaining work deferred")
         params = {
@@ -421,7 +421,7 @@ class OpenAIRewriter:
                 "json_schema": {
                     "name": schema.__name__,
                     "strict": True,
-                    "schema": schema.model_json_schema(),
+                    "schema": response_schema if response_schema is not None else schema.model_json_schema(),
                 },
             },
         }
@@ -614,20 +614,37 @@ class OpenAIRewriter:
     def plan_roundup(self, candidates, current_time) -> RoundupPlan:
         if not 3 <= len(candidates) <= 12:
             raise RuntimeError("Roundup planning requires 3-12 bounded candidates")
+        allowed = {s["source_id"] for s in candidates}
+        if len(allowed) != len(candidates):
+            raise ValueError("Roundup candidates must have distinct source IDs")
+        id_item = {"type": "integer", "enum": sorted(allowed)}
+        response_schema = RoundupPlan.model_json_schema()
+        response_schema["properties"]["source_ids"] = {
+            "anyOf": [
+                {"type": "array", "items": id_item, "maxItems": 0},
+                {"type": "array", "items": id_item, "minItems": 3, "maxItems": min(4, len(allowed))},
+            ]
+        }
         plan = self._request(
             self.review_model,
             ROUNDUP_PLAN_PROMPT,
             json.dumps({"current_time": current_time, "candidates": candidates}),
             RoundupPlan,
             1500,
+            response_schema=response_schema,
         )
-        allowed = {s["source_id"] for s in candidates}
         if plan.source_ids and (
             not 3 <= len(plan.source_ids) <= 4
             or len(set(plan.source_ids)) != len(plan.source_ids)
             or not set(plan.source_ids) <= allowed
             or not plan.headline.strip()
         ):
+            logger.warning(
+                "invalid_roundup_selection",
+                selected_ids=plan.source_ids,
+                allowed_ids=sorted(allowed),
+                has_headline=bool(plan.headline.strip()),
+            )
             raise RuntimeError("Invalid roundup selection; no source consumed")
         return plan
 
