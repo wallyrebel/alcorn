@@ -13,6 +13,7 @@ from test_wordpress import client_fixture
 
 from rss_to_wp import cli
 from rss_to_wp.editorial import (
+    CategoryChoice,
     DraftRequiredError,
     SourceAssessment,
     SourceIssue,
@@ -120,6 +121,21 @@ def test_assessment_requires_every_image_to_be_accounted_for(article, context):
     assessment.image_readings.append(assessment.image_readings[0])
     with pytest.raises(RuntimeError, match="incomplete"):
         validate_assessment(assessment, context["categories"], 2)
+
+
+def test_missing_category_repairs_only_taxonomy(article, context):
+    assessment = assessment_for(article, image_count=0)
+    assessment.category_slugs = []
+    client = OpenAIRewriter("unused")
+    client._request = Mock(side_effect=[
+        assessment, CategoryChoice(category_slugs=["corinth-news"])
+    ])
+    result = client.assess_source("Notice", article["body"], context, [])
+    assert result.category_slugs == ["corinth-news"]
+    for call in client._request.call_args_list:
+        category_list = call.kwargs["response_schema"]["properties"]["category_slugs"]
+        assert category_list["items"]["enum"] == ["corinth-news"]
+    assert category_list["minItems"] == 1
 
 
 def test_multiple_images_collected_without_duplicate_thumbnail():

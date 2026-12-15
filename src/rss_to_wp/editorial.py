@@ -76,6 +76,10 @@ class SourceAssessment(SourceIssues):
     )
 
 
+class CategoryChoice(StrictModel):
+    category_slugs: list[str] = Field(min_length=1, max_length=3)
+
+
 class DraftSection(StrictModel):
     source_id: int = Field(ge=1, le=12)
     heading: str = Field(max_length=110)
