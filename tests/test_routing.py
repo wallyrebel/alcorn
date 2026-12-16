@@ -123,6 +123,42 @@ def test_assessment_requires_every_image_to_be_accounted_for(article, context):
         validate_assessment(assessment, context["categories"], 2)
 
 
+def test_captionless_video_still_without_facts_needs_no_taxonomy(article, context, image_bytes):
+    assessment = assessment_for(article)
+    assessment.headline = assessment.summary = ""
+    assessment.category_slugs = []
+    assessment.image_readings[0].facts = []
+    client = OpenAIRewriter("unused")
+    client._request = Mock(return_value=assessment)
+    result = client.assess_source(
+        "A post from a local department", "", context, [{"bytes": image_bytes}]
+    )
+    assert result.route == "reject"
+    assert "No usable caption" in result.reason
+    client._request.assert_called_once()
+    assert client._request.call_args.args[2][-1]["image_url"]["detail"] == "high"
+
+
+@pytest.mark.parametrize("case", ["notice", "caption", "omitted", "overflow", "continue", "title", "urgent"])
+def test_missing_copy_does_not_discard_evidence(case, article, context, image_bytes):
+    assessment = assessment_for(article, route="continue" if case == "continue" else "draft")
+    assessment.requires_immediate_attention = case == "urgent"
+    assessment.headline = assessment.summary = ""
+    if case != "notice":
+        assessment.image_readings[0].facts = []
+    if case == "omitted":
+        assessment.image_readings = []
+    client = OpenAIRewriter("unused")
+    client._request = Mock(return_value=assessment)
+    with pytest.raises(RuntimeError, match="assessment"):
+        client.assess_source(
+            "The library opens Monday" if case == "title" else "A post from a local department",
+            "The library opens Monday" if case == "caption" else "",
+            context | {"source_image_overflow": case == "overflow"},
+            [{"bytes": image_bytes}],
+        )
+
+
 def test_missing_category_repairs_only_taxonomy(article, context):
     assessment = assessment_for(article, image_count=0)
     assessment.category_slugs = []

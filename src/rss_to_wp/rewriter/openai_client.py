@@ -187,6 +187,9 @@ Never guess tiny email addresses, numbers or dates. No invented local connection
 Return route=reject for no real news value: memes, jokes, empty congratulations/recognition,
 generic promotions, cloud-identification lessons, old/expired alerts, duplicate events without
 new facts, or clearly unrelated routine news. A weather educational graphic is not an alert.
+When the caption has no reporting and the only image is a blank video frame or
+watermark, record that limitation and reject it. A watermark is not an event.
+Read every supplied graphic first. A legible flyer may be the entire source.
 Return route=roundup for a useful, timely, clearly local or statewide public-service brief whose
 ONLY obstacle to a standalone article is insufficient length/depth. It must contain concrete
 complete facts for a short brief, clear timing and attribution, and NO material uncertainty
@@ -518,6 +521,23 @@ class OpenAIRewriter:
             3000,
             response_schema=response_schema,
         )
+        # A generic social title plus a blank video thumbnail cannot support
+        # copy. Keep genuine notices, image overflow and missed readings subject
+        # to the existing editorial checks. Do not spend a taxonomy call on a blank.
+        if (
+            assessment.route == "draft"
+            and not assessment.requires_immediate_attention
+            and plain_text(title).casefold().startswith("a post from ")
+            and not (assessment.headline.strip() and assessment.summary.strip())
+            and not plain_text(content).strip()
+            and source_images
+            and not context.get("source_image_overflow")
+            and sorted(r.image_id for r in assessment.image_readings)
+            == list(range(1, len(source_images) + 1))
+            and not any(r.facts for r in assessment.image_readings)
+        ):
+            assessment.route = "reject"
+            assessment.reason = "No usable caption or facts in the reviewed images"
         if assessment.route != "reject" and not assessment.category_slugs:
             # Keep the editorial route and all source readings. Repair only the missing taxonomy.
             choices = CategoryChoice.model_json_schema()
